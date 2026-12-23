@@ -9,9 +9,9 @@
 ## 정리 규칙
 | 파일 | 이동 위치 |
 |---|---|
-| 아이폰으로 찍은 HEIC / MOV | `저장폴더\카메라\yyyy-MM-dd\지역\` |
-| JPG / JPEG / PNG (아이폰으로 찍은 JPG 포함) | `저장폴더\기타\yyyy-MM-dd\` |
-| 촬영 기기 정보가 Apple 이 아닌 HEIC / MOV (화면 녹화 등) | `저장폴더\기타\yyyy-MM-dd\` |
+| 아이폰으로 찍은 HEIC / MOV | `저장폴더\카메라\yyyy\MM\지역\` |
+| JPG / JPEG / PNG (아이폰으로 찍은 JPG 포함) | `저장폴더\기타\yyyy\MM\` |
+| 촬영 기기 정보가 Apple 이 아닌 HEIC / MOV (화면 녹화 등) | `저장폴더\기타\yyyy\MM\` |
 | 그 외 확장자 (MP4, AAE 등) | 건드리지 않음 |
 
 - 라이브 포토(같은 이름의 HEIC + MOV)는 함께 이동합니다.

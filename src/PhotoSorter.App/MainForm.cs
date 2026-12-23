@@ -23,6 +23,8 @@ internal sealed class MainForm : Form
     public MainForm()
     {
         Text = "사진 정리";
+        using (var icon = typeof(MainForm).Assembly.GetManifestResourceStream("PhotoSorter.ico")!)
+            Icon = new Icon(icon);
         ClientSize = new Size(1000, 640);
         MinimumSize = new Size(760, 420);
         AutoScaleMode = AutoScaleMode.Dpi;

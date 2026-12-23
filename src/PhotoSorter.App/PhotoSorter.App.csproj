@@ -4,7 +4,11 @@
     <TargetFramework>$(DotNetTarget)-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>..\..\PhotoSorter.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\PhotoSorter.ico" LogicalName="PhotoSorter.ico" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\PhotoSorter.Core\PhotoSorter.Core.csproj" />
   </ItemGroup>

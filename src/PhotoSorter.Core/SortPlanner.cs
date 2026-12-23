@@ -41,7 +41,8 @@ public sealed class SortPlanner(IGeocoder? geocoder)
         foreach (var m in media)
         {
             ct.ThrowIfCancellationRequested();
-            var date = m.TakenAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var year = m.TakenAt.ToString("yyyy", CultureInfo.InvariantCulture);
+            var month = m.TakenAt.ToString("MM", CultureInfo.InvariantCulture);
             string? region = null;
             string directory;
             if (m.Category == MediaCategory.Camera)
@@ -49,11 +50,11 @@ public sealed class SortPlanner(IGeocoder? geocoder)
                 region = m.Location is null ? NoLocation
                     : geocoder is null ? Coordinates(m.Location)
                     : await geocoder.GetRegionAsync(m.Location, ct) ?? LookupFailed;
-                directory = Path.Combine(target, options.CameraFolderName, date, region);
+                directory = Path.Combine(target, options.CameraFolderName, year, month, region);
             }
             else
             {
-                directory = Path.Combine(target, options.OtherFolderName, date);
+                directory = Path.Combine(target, options.OtherFolderName, year, month);
             }
             plan.Add(new PlanItem(m, region, directory));
             progress?.Report((plan.Count, media.Count));
