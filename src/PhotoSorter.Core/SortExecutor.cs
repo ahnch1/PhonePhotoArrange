@@ -68,13 +68,15 @@ public static class SortExecutor
     }
 
     /// <summary>가장 최근의 "이동" 작업 기록. 복사 작업은 원본이 남아 있으므로 대상이 아니다.</summary>
-    public static string? FindLastMoveLog(string targetDirectory)
-    {
-        var logDir = Path.Combine(targetDirectory, LogFolderName);
-        return Directory.Exists(logDir)
-            ? Directory.EnumerateFiles(logDir, "*_move.tsv").Order(StringComparer.Ordinal).LastOrDefault()
+    /// <remarks>MP4 추가 이동 기록(_mp4_move.tsv)도 포함된다.</remarks>
+    public static string? FindLastMoveLog(string targetDirectory) =>
+        FindLastLog(Path.Combine(targetDirectory, LogFolderName), "*_move.tsv");
+
+    public static string? FindLastLog(string logDirectory, string pattern) =>
+        Directory.Exists(logDirectory)
+            ? Directory.EnumerateFiles(logDirectory, pattern)
+                .OrderBy(Path.GetFileName, StringComparer.Ordinal).LastOrDefault()
             : null;
-    }
 
     public static SortResult Undo(string logPath)
     {

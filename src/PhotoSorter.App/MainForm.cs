@@ -13,6 +13,7 @@ internal sealed class MainForm : Form
     private readonly Button _preview = new() { Text = "1. 미리보기", AutoSize = true };
     private readonly Button _run = new() { Text = "2. 정리 실행", AutoSize = true, Enabled = false };
     private readonly Button _undo = new() { Text = "마지막 이동 되돌리기", AutoSize = true };
+    private readonly Button _placeMp4 = new() { Text = "MP4 추가 이동...", AutoSize = true };
     private readonly Button _cancel = new() { Text = "취소", AutoSize = true, Enabled = false };
     private readonly ProgressBar _bar = new() { Dock = DockStyle.Fill };
     private readonly Label _status = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Text = "원본 폴더와 저장 폴더를 선택하세요." };
@@ -39,7 +40,7 @@ internal sealed class MainForm : Form
         AddFolderRow(top, 1, "저장 폴더", _target);
 
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        buttons.Controls.AddRange([_preview, _run, _cancel, _undo, _subfolders, _copy, _lookup, _discardMov]);
+        buttons.Controls.AddRange([_preview, _run, _cancel, _undo, _placeMp4, _subfolders, _copy, _lookup, _discardMov]);
         top.Controls.Add(buttons, 0, 2);
         top.SetColumnSpan(buttons, 3);
 
@@ -59,6 +60,7 @@ internal sealed class MainForm : Form
         _preview.Click += async (_, _) => await PreviewAsync();
         _run.Click += async (_, _) => await RunAsync();
         _undo.Click += async (_, _) => await UndoAsync();
+        _placeMp4.Click += (_, _) => PlaceMp4();
         _cancel.Click += (_, _) => _cts?.Cancel();
 
         // 설정이 바뀌면 미리보기를 다시 해야 한다
@@ -77,7 +79,7 @@ internal sealed class MainForm : Form
         };
     }
 
-    private static void AddFolderRow(TableLayoutPanel panel, int row, string label, TextBox box)
+    internal static void AddFolderRow(TableLayoutPanel panel, int row, string label, TextBox box)
     {
         var browse = new Button { Text = "찾아보기...", AutoSize = true };
         browse.Click += (_, _) =>
@@ -182,6 +184,17 @@ internal sealed class MainForm : Form
         });
     }
 
+    /// <summary>변환 MP4 를 원본 MOV 와 같은 폴더 구조로 옮기는 창을 연다</summary>
+    private void PlaceMp4()
+    {
+        const string defaultBase = @"E:\프로그램출력";
+        var baseDirectory = !string.IsNullOrWhiteSpace(_target.Text) ? _target.Text
+            : Directory.Exists(defaultBase) ? defaultBase : "";
+        using var form = new Mp4PlaceForm(baseDirectory) { Icon = Icon };
+        form.ShowDialog(this);
+        if (form.Changed) ClearPlan();
+    }
+
     private void Report(string summary, SortResult result)
     {
         _status.Text = $"{summary}, 오류 {result.Errors.Count}개";
@@ -211,7 +224,7 @@ internal sealed class MainForm : Form
 
     private void SetBusy(bool busy)
     {
-        foreach (Control c in new Control[] { _preview, _undo, _source, _target, _subfolders, _copy, _lookup, _discardMov })
+        foreach (Control c in new Control[] { _preview, _undo, _placeMp4, _source, _target, _subfolders, _copy, _lookup, _discardMov })
             c.Enabled = !busy;
         _run.Enabled = !busy && _plan.Count > 0;
         _cancel.Enabled = busy;

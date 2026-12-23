@@ -41,6 +41,22 @@ public static partial class MetadataReader
         return new MediaInfo(path, category, takenAt, source, ReadLocation(dirs, qt));
     }
 
+    /// <summary>동영상의 촬영 시각(시간대 포함). creationdate 가 없으면 헤더의 UTC 시각.</summary>
+    public static DateTimeOffset? ReadVideoCreated(string path)
+    {
+        IReadOnlyList<Directory> dirs;
+        try { dirs = ImageMetadataReader.ReadMetadata(path); }
+        catch (Exception) { return null; }
+
+        if (dirs.OfType<QuickTimeMetadataHeaderDirectory>().FirstOrDefault()
+                ?.GetObject(QuickTimeMetadataHeaderDirectory.TagCreationDate) is DateTimeOffset created)
+            return created;
+        return dirs.OfType<QuickTimeMovieHeaderDirectory>().FirstOrDefault() is { } movie
+               && movie.TryGetDateTime(QuickTimeMovieHeaderDirectory.TagCreated, out var utc) && utc.Year > 1970
+            ? new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc))
+            : null;
+    }
+
     private static (DateTime, string) ReadDate(
         string path, ExifSubIfdDirectory? exif,
         QuickTimeMetadataHeaderDirectory? qt, QuickTimeMovieHeaderDirectory? movie)
