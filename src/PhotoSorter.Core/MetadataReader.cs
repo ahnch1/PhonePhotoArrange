@@ -10,7 +10,10 @@ namespace PhotoSorter.Core;
 public static partial class MetadataReader
 {
     private static readonly HashSet<string> Extensions =
-        new(StringComparer.OrdinalIgnoreCase) { ".heic", ".heif", ".mov", ".jpg", ".jpeg", ".png" };
+        new(StringComparer.OrdinalIgnoreCase) { ".heic", ".heif", ".mov", ".mp4", ".jpg", ".jpeg", ".png" };
+
+    public static bool IsVideo(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".mov" or ".mp4";
 
     public static bool IsSupported(string path) => Extensions.Contains(Path.GetExtension(path));
 
@@ -30,8 +33,8 @@ public static partial class MetadataReader
                    ?? qt?.GetString(QuickTimeMetadataHeaderDirectory.TagMake);
         bool fromIPhone = string.Equals(make?.Trim(), "Apple", StringComparison.OrdinalIgnoreCase);
 
-        // 규칙: 카메라 폴더는 아이폰 촬영 정보가 있는 HEIC/JPG/MOV (HEIC 를 변환한 JPG 포함). PNG 는 항상 기타.
-        bool cameraFormat = ext is ".heic" or ".heif" or ".jpg" or ".jpeg" or ".mov";
+        // 규칙: 카메라 폴더는 아이폰 촬영 정보가 있는 HEIC/JPG/MOV/MP4 (HEIC 를 변환한 JPG 포함). PNG 는 항상 기타.
+        bool cameraFormat = ext is ".heic" or ".heif" or ".jpg" or ".jpeg" or ".mov" or ".mp4";
         var category = cameraFormat && fromIPhone ? MediaCategory.Camera : MediaCategory.Other;
 
         var (takenAt, source) = ReadDate(path, subIfd, qt, movie);
@@ -47,16 +50,17 @@ public static partial class MetadataReader
             && original.Year > 1970)
             return (original, "EXIF");
 
-        // 아이폰 MOV: "2026-05-01T14:22:33+0900" → 촬영지 현지 시각 그대로 사용
-        var created = qt?.GetString(QuickTimeMetadataHeaderDirectory.TagCreationDate);
-        if (created is not null && DateTimeOffset.TryParse(created, CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var offset))
-            return (offset.DateTime, "MOV 촬영일");
+        // 아이폰 동영상: "2026-05-01T14:22:33+0900" → 촬영지 현지 시각 그대로 사용
+        // 라이브러리가 DateTimeOffset 으로 돌려준다. 문자열로 바꾸면 PC 언어 형식("오전")이 되어 해석에 실패한다.
+        var created = qt?.GetObject(QuickTimeMetadataHeaderDirectory.TagCreationDate);
+        if (created is DateTimeOffset offset
+            || DateTimeOffset.TryParse(created?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out offset))
+            return (offset.DateTime, "동영상 촬영일");
 
-        // MOV 헤더 시각은 UTC → PC 시간대로 변환
+        // MOV/MP4 헤더 시각은 UTC → PC 시간대로 변환
         if (movie is not null && movie.TryGetDateTime(QuickTimeMovieHeaderDirectory.TagCreated, out var utc)
             && utc.Year > 1970)
-            return (DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime(), "MOV 헤더");
+            return (DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime(), "동영상 헤더");
 
         // 캡쳐/받은 파일처럼 촬영 정보가 없으면 파일 수정일
         return (File.GetLastWriteTime(path), "파일 수정일");

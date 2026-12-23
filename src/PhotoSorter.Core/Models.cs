@@ -2,8 +2,8 @@ namespace PhotoSorter.Core;
 
 public enum MediaCategory
 {
-    Camera,   // 아이폰 촬영 정보가 있는 HEIC / JPG / MOV
-    Other     // 캡쳐, PNG, 아이폰 촬영 정보가 없는 HEIC / JPG / MOV
+    Camera,   // 아이폰 촬영 정보가 있는 HEIC / JPG / MOV / MP4
+    Other     // 캡쳐, PNG, 아이폰 촬영 정보가 없는 HEIC / JPG / MOV / MP4
 }
 
 public sealed record GeoPoint(double Latitude, double Longitude);

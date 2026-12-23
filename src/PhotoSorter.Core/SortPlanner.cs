@@ -64,8 +64,8 @@ public sealed class SortPlanner(IGeocoder? geocoder)
         return plan;
     }
 
-    /// <summary>라이브 포토(같은 폴더의 같은 이름 HEIC/JPG + MOV)는 사진 기준으로 함께 이동</summary>
-    /// <returns>MOV 경로 → 짝이 되는 HEIC 경로 (JPG 만 있는 MOV 는 삭제 대상이 아니므로 제외)</returns>
+    /// <summary>라이브 포토(같은 폴더의 같은 이름 HEIC/JPG + MOV/MP4)는 사진 기준으로 함께 이동</summary>
+    /// <returns>MOV 경로 → 짝이 되는 HEIC 경로 (삭제 대상만. MP4 와 JPG 만 있는 MOV 는 제외)</returns>
     private static Dictionary<string, string> PairLivePhotos(List<MediaInfo> media)
     {
         static string Key(MediaInfo m) =>
@@ -73,7 +73,7 @@ public sealed class SortPlanner(IGeocoder? geocoder)
 
         var stills = media
             .Where(m => m.Category == MediaCategory.Camera
-                        && !Path.GetExtension(m.Path).Equals(".mov", StringComparison.OrdinalIgnoreCase))
+                        && !MetadataReader.IsVideo(m.Path))
             .GroupBy(Key, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
@@ -81,13 +81,14 @@ public sealed class SortPlanner(IGeocoder? geocoder)
         for (int i = 0; i < media.Count; i++)
         {
             var m = media[i];
-            if (!Path.GetExtension(m.Path).Equals(".mov", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!MetadataReader.IsVideo(m.Path)) continue;
             if (!stills.TryGetValue(Key(m), out var still)) continue;
 
             // 이름만 같은 다른 영상(카메라 번호 재사용)은 묶지 않는다
             if ((m.TakenAt - still.TakenAt).Duration() > TimeSpan.FromDays(1)) continue;
 
-            if (Path.GetExtension(still.Path).StartsWith(".hei", StringComparison.OrdinalIgnoreCase))
+            if (Path.GetExtension(m.Path).Equals(".mov", StringComparison.OrdinalIgnoreCase)
+                && Path.GetExtension(still.Path).StartsWith(".hei", StringComparison.OrdinalIgnoreCase))
                 stillOf[m.Path] = still.Path;
             media[i] = m with
             {
