@@ -15,6 +15,8 @@ internal sealed class Mp4PlaceForm : Form
     private readonly Button _undo = new() { Text = "마지막 MP4 이동 되돌리기", AutoSize = true };
     private readonly CheckBox _restoreTime = new() { Text = "수정 날짜를 촬영 시각으로 복원", AutoSize = true, Checked = true };
     private readonly NumericUpDown _tolerance = new() { DecimalPlaces = 1, Increment = 0.1m, Maximum = 5, Value = 0.3m, Width = 60 };
+    private readonly CheckBox _estimate = new() { Text = "원본 MOV가 없으면 앞뒤 번호의 사진으로 폴더 추정", AutoSize = true };
+    private readonly NumericUpDown _range = new() { Minimum = 1, Maximum = 100, Value = 10, Width = 60 };
     private readonly ProgressBar _bar = new() { Dock = DockStyle.Fill };
     private readonly Label _status = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Text = "폴더를 확인하고 미리보기를 누르세요. 원본 MOV는 옮기거나 바꾸지 않습니다." };
     private readonly ListView _list = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, VirtualMode = true };
@@ -56,7 +58,8 @@ internal sealed class Mp4PlaceForm : Form
 
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
         buttons.Controls.AddRange([_preview, _run, _cancel, _undo, _restoreTime,
-            new Label { Text = "길이 허용 오차(초)", AutoSize = true, Margin = new Padding(12, 6, 0, 0) }, _tolerance]);
+            new Label { Text = "길이 허용 오차(초)", AutoSize = true, Margin = new Padding(12, 6, 0, 0) }, _tolerance,
+            _estimate, new Label { Text = "찾을 번호 범위(±)", AutoSize = true, Margin = new Padding(12, 6, 0, 0) }, _range]);
         top.Controls.Add(buttons, 0, 4);
         top.SetColumnSpan(buttons, 3);
 
@@ -81,6 +84,8 @@ internal sealed class Mp4PlaceForm : Form
         foreach (var box in new[] { _source, _converted, _output, _logs })
             box.TextChanged += (_, _) => ClearPlan();
         _tolerance.ValueChanged += (_, _) => ClearPlan();
+        _estimate.CheckedChanged += (_, _) => ClearPlan();
+        _range.ValueChanged += (_, _) => ClearPlan();
         _restoreTime.CheckedChanged += (_, _) => ClearPlan();
 
         FormClosing += (_, e) =>
@@ -123,6 +128,8 @@ internal sealed class Mp4PlaceForm : Form
             LogDirectory = _logs.Text,
             DurationTolerance = (double)_tolerance.Value,
             RestoreModifiedTime = _restoreTime.Checked,
+            EstimateFromNeighbors = _estimate.Checked,
+            NeighborRange = (int)_range.Value,
         };
         await BusyAsync(async (progress, ct) =>
         {
@@ -137,8 +144,10 @@ internal sealed class Mp4PlaceForm : Form
     private async Task RunAsync()
     {
         if (_plan is not { } plan || _planOptions is not { } options) return;
-        int count = plan.Items.Count(i => i.Status == Mp4Status.Matched);
-        if (MessageBox.Show(this, $"MP4 {count}개를 원본 MOV와 같은 폴더 구조로 옮길까요?\n나머지 {plan.Items.Count - count}개는 옮기지 않습니다.",
+        int count = plan.Items.Count(i => i.IsPlanned);
+        int estimated = plan.Items.Count(i => i.Status == Mp4Status.Estimated);
+        var note = estimated > 0 ? $"\n이 중 {estimated}개는 앞뒤 번호의 사진으로 추정한 위치입니다." : "";
+        if (MessageBox.Show(this, $"MP4 {count}개를 연\\월\\일_지역 폴더로 옮길까요?{note}\n나머지 {plan.Items.Count - count}개는 옮기지 않습니다.",
                 Text, MessageBoxButtons.OKCancel) != DialogResult.OK) return;
 
         await BusyAsync(async (progress, ct) =>
@@ -147,7 +156,7 @@ internal sealed class Mp4PlaceForm : Form
             _plan = null; // 같은 계획을 두 번 실행하지 않는다
             var result = await Task.Run(() => Mp4Placer.Execute(plan, options, progress, ct));
             ShowPlan(result, options);
-            int left = result.Items.Count(i => i.Status == Mp4Status.Matched);
+            int left = result.Items.Count(i => i.IsPlanned);
             _status.Text = (left > 0 ? $"취소됨 (남음 {left}) - " : "") + Summary(result, Mp4Status.Moved, "이동");
         });
     }
@@ -179,16 +188,22 @@ internal sealed class Mp4PlaceForm : Form
     {
         string Relative(string path) => Path.GetRelativePath(options.SourceRoot, path);
 
-        // 확인이 필요한 항목을 위에 보여 준다
+        // 확인이 필요한 항목(추정 → 옮기지 않은 것)을 위에 보여 준다
+        static int Order(Mp4Item i) => i.Status switch
+        {
+            Mp4Status.Estimated => 0,
+            Mp4Status.Matched or Mp4Status.Moved => 2,
+            _ => 1,
+        };
         var rows = plan.Items
-            .OrderBy(i => i.Status is Mp4Status.Matched or Mp4Status.Moved)
+            .OrderBy(Order)
             .Select(i => new[]
             {
                 Path.GetFileName(i.Mp4), Label(i.Status), i.Seconds is { } s ? $"{s:F3}초" : "",
                 i.Mov is null ? "" : Relative(i.Mov),
                 i.Detail is null ? i.Target ?? "" : i.Target is null ? i.Detail : $"{i.Detail}: {i.Target}",
             }).ToList();
-        int problems = plan.Items.Count(i => i.Status is not (Mp4Status.Matched or Mp4Status.Moved));
+        int problems = plan.Items.Count(i => Order(i) < 2);
         rows.InsertRange(problems, plan.NotConverted.Select(m => new[]
         {
             Path.GetFileName(m), "변환본 없음", "", Relative(m), "이 원본에 해당하는 MP4가 출력 폴더에 없음",
@@ -199,7 +214,10 @@ internal sealed class Mp4PlaceForm : Form
     private static string Summary(Mp4Plan plan, Mp4Status main, string label)
     {
         int Count(Mp4Status s) => plan.Items.Count(i => i.Status == s);
-        return $"{label} {Count(main)} / 충돌 {Count(Mp4Status.Conflict)} / 짝 없음 {Count(Mp4Status.NoSource)} / "
+        int estimated = Count(Mp4Status.Estimated), unclear = Count(Mp4Status.EstimateUnclear);
+        return $"{label} {Count(main)} / "
+             + (estimated + unclear > 0 ? $"추정 {estimated} / 추정 불가 {unclear} / " : "")
+             + $"충돌 {Count(Mp4Status.Conflict)} / 짝 없음 {Count(Mp4Status.NoSource)} / "
              + $"길이 불일치 {Count(Mp4Status.DurationMismatch)} / 후보 여러 개 {Count(Mp4Status.Ambiguous)} / "
              + $"읽기 오류 {Count(Mp4Status.ReadError)} / 실패 {Count(Mp4Status.Failed)} / 변환본 없는 원본 {plan.NotConverted.Count}";
     }
@@ -207,6 +225,8 @@ internal sealed class Mp4PlaceForm : Form
     private static string Label(Mp4Status status) => status switch
     {
         Mp4Status.Matched => "이동 예정",
+        Mp4Status.Estimated => "추정 (이동 예정)",
+        Mp4Status.EstimateUnclear => "추정 불가",
         Mp4Status.Moved => "이동 완료",
         Mp4Status.Failed => "실패",
         Mp4Status.NoSource => "짝 없음",
@@ -239,9 +259,9 @@ internal sealed class Mp4PlaceForm : Form
 
     private void SetBusy(bool busy)
     {
-        foreach (Control c in new Control[] { _preview, _undo, _source, _converted, _output, _logs, _restoreTime, _tolerance })
+        foreach (Control c in new Control[] { _preview, _undo, _source, _converted, _output, _logs, _restoreTime, _tolerance, _estimate, _range })
             c.Enabled = !busy;
-        _run.Enabled = !busy && _plan is { } plan && plan.Items.Any(i => i.Status == Mp4Status.Matched);
+        _run.Enabled = !busy && _plan is { } plan && plan.Items.Any(i => i.IsPlanned);
         _cancel.Enabled = busy;
         _list.Enabled = !busy;
     }

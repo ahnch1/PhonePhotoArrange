@@ -5,9 +5,11 @@ namespace PhotoSorter.Core;
 public enum Mp4Status
 {
     Matched,          // 이동 예정
+    Estimated,        // 이동 예정. 원본 MOV 가 없어 주변 번호의 사진으로 폴더를 추정함
     Moved,            // 이동 완료
     Failed,           // 이동 중 오류
     NoSource,         // 같은 이름의 MOV 없음
+    EstimateUnclear,  // 같은 이름의 MOV 가 없고 주변 번호로도 폴더를 정할 수 없음
     DurationMismatch, // 이름은 같지만 재생 길이가 다름
     Ambiguous,        // 조건에 맞는 MOV 가 2개 이상
     ReadError,        // 재생 길이를 읽지 못함
@@ -23,10 +25,18 @@ public sealed record Mp4PlaceOptions
     public required string LogDirectory { get; init; }
     public double DurationTolerance { get; init; } = 0.3;
     public bool RestoreModifiedTime { get; init; } = true;
+
+    /// <summary>같은 이름의 MOV 가 없는 MP4 를 앞뒤 번호 사진의 폴더로 추정해 옮긴다.</summary>
+    public bool EstimateFromNeighbors { get; init; }
+    public int NeighborRange { get; init; } = 10;
 }
 
 public sealed record Mp4Item(
-    string Mp4, Mp4Status Status, double? Seconds = null, string? Mov = null, string? Target = null, string? Detail = null);
+    string Mp4, Mp4Status Status, double? Seconds = null, string? Mov = null, string? Target = null, string? Detail = null)
+{
+    /// <summary>실행하면 옮길 항목인지 여부</summary>
+    public bool IsPlanned => Status is Mp4Status.Matched or Mp4Status.Estimated;
+}
 
 /// <param name="NotConverted">최종 위치에 MP4 가 없는(미리보기에서는 이동 후에도 없을) 원본 MOV</param>
 public sealed record Mp4Plan(IReadOnlyList<Mp4Item> Items, IReadOnlyList<string> NotConverted);
@@ -51,6 +61,9 @@ public static class Mp4Placer
         var movSeconds = new Dictionary<string, double?>();
         double? SecondsOf(string mov) =>
             movSeconds.TryGetValue(mov, out var s) ? s : movSeconds[mov] = VideoDuration.ReadSeconds(mov);
+
+        var estimator = options.EstimateFromNeighbors
+            ? new NeighborEstimator([sourceRoot, output], options.NeighborRange) : null;
 
         var mp4s = Find(converted, "*.mp4");
         var items = new List<Mp4Item>(mp4s.Count);
@@ -82,10 +95,22 @@ public static class Mp4Placer
         string TargetOf(string mov) =>
             Path.Combine(output, Path.ChangeExtension(Path.GetRelativePath(sourceRoot, mov), ".mp4"));
 
+        Mp4Item Estimate(string mp4)
+        {
+            if (estimator is null) return new Mp4Item(mp4, Mp4Status.NoSource, Detail: "같은 이름의 MOV 없음");
+            if (VideoDuration.ReadSeconds(mp4) is not { } seconds)
+                return new Mp4Item(mp4, Mp4Status.ReadError, Detail: "MP4 재생 길이를 읽지 못함");
+            var (folder, detail) = estimator.Estimate(mp4);
+            return folder is null
+                ? new Mp4Item(mp4, Mp4Status.EstimateUnclear, seconds, Detail: detail)
+                : new Mp4Item(mp4, Mp4Status.Estimated, seconds, Detail: detail,
+                    Target: Path.Combine(output, folder, Path.GetFileNameWithoutExtension(mp4) + ".mp4"));
+        }
+
         Mp4Item Match(string mp4)
         {
             var named = index[Path.GetFileNameWithoutExtension(mp4)].ToList();
-            if (named.Count == 0) return new Mp4Item(mp4, Mp4Status.NoSource, Detail: "같은 이름의 MOV 없음");
+            if (named.Count == 0) return Estimate(mp4);
 
             if (VideoDuration.ReadSeconds(mp4) is not { } seconds)
                 return new Mp4Item(mp4, Mp4Status.ReadError, Detail: "MP4 재생 길이를 읽지 못함");
@@ -103,12 +128,12 @@ public static class Mp4Placer
         }
     }
 
-    /// <summary>Matched 항목만 옮기고, 끝나면 변환본이 없는 원본을 다시 확인한다.</summary>
+    /// <summary>이동 예정 항목만 옮기고, 끝나면 변환본이 없는 원본을 다시 확인한다.</summary>
     public static Mp4Plan Execute(
         Mp4Plan plan, Mp4PlaceOptions options, IProgress<(int Done, int Total)>? progress, CancellationToken ct)
     {
         var items = plan.Items.ToList();
-        int total = items.Count(i => i.Status == Mp4Status.Matched), processed = 0;
+        int total = items.Count(i => i.IsPlanned), processed = 0;
         if (total > 0)
         {
             Directory.CreateDirectory(options.LogDirectory);
@@ -117,7 +142,7 @@ public static class Mp4Placer
 
             for (int i = 0; i < items.Count; i++)
             {
-                if (items[i].Status != Mp4Status.Matched) continue;
+                if (!items[i].IsPlanned) continue;
                 if (ct.IsCancellationRequested) break; // 여기까지의 기록으로 되돌릴 수 있음
                 items[i] = MoveOne(items[i], options, log);
                 progress?.Report((++processed, total));
@@ -148,7 +173,9 @@ public static class Mp4Placer
             if (new FileInfo(target).Length != size)
                 return item with { Status = Mp4Status.Failed, Detail = "옮긴 뒤 파일 크기가 다름. 최종 위치의 파일을 확인하세요." };
 
-            if (options.RestoreModifiedTime && MetadataReader.ReadVideoCreated(item.Mov!) is { } created)
+            // 추정한 항목은 정확한 촬영 시각을 모르므로 수정 날짜를 바꾸지 않는다
+            if (options.RestoreModifiedTime && item.Mov is not null
+                && MetadataReader.ReadVideoCreated(item.Mov) is { } created)
                 File.SetLastWriteTimeUtc(target, created.UtcDateTime);
             return item with { Status = Mp4Status.Moved };
         }
