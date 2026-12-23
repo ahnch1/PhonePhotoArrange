@@ -14,6 +14,7 @@ internal sealed class MainForm : Form
     private readonly Button _run = new() { Text = "2. 정리 실행", AutoSize = true, Enabled = false };
     private readonly Button _undo = new() { Text = "마지막 이동 되돌리기", AutoSize = true };
     private readonly Button _placeMp4 = new() { Text = "MP4 추가 이동...", AutoSize = true };
+    private readonly Button _estimateMp4 = new() { Text = "영상 위치 추정...", AutoSize = true };
     private readonly Button _cancel = new() { Text = "취소", AutoSize = true, Enabled = false };
     private readonly ProgressBar _bar = new() { Dock = DockStyle.Fill };
     private readonly Label _status = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Text = "원본 폴더와 저장 폴더를 선택하세요." };
@@ -40,7 +41,7 @@ internal sealed class MainForm : Form
         AddFolderRow(top, 1, "저장 폴더", _target);
 
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        buttons.Controls.AddRange([_preview, _run, _cancel, _undo, _placeMp4, _subfolders, _copy, _lookup, _discardMov]);
+        buttons.Controls.AddRange([_preview, _run, _cancel, _undo, _placeMp4, _estimateMp4, _subfolders, _copy, _lookup, _discardMov]);
         top.Controls.Add(buttons, 0, 2);
         top.SetColumnSpan(buttons, 3);
 
@@ -60,7 +61,8 @@ internal sealed class MainForm : Form
         _preview.Click += async (_, _) => await PreviewAsync();
         _run.Click += async (_, _) => await RunAsync();
         _undo.Click += async (_, _) => await UndoAsync();
-        _placeMp4.Click += (_, _) => PlaceMp4();
+        _placeMp4.Click += (_, _) => ShowMp4Form(folder => new Mp4PlaceForm(folder));
+        _estimateMp4.Click += (_, _) => ShowMp4Form(folder => new Mp4EstimateForm(folder));
         _cancel.Click += (_, _) => _cts?.Cancel();
 
         // 설정이 바뀌면 미리보기를 다시 해야 한다
@@ -184,13 +186,14 @@ internal sealed class MainForm : Form
         });
     }
 
-    /// <summary>변환 MP4 를 원본 MOV 와 같은 폴더 구조로 옮기는 창을 연다</summary>
-    private void PlaceMp4()
+    /// <summary>MP4 를 옮기는 별도 창을 연다. 폴더 기본값은 저장 폴더를 기준으로 채운다.</summary>
+    private void ShowMp4Form(Func<string, Mp4FormBase> create)
     {
         const string defaultBase = @"E:\프로그램출력";
         var baseDirectory = !string.IsNullOrWhiteSpace(_target.Text) ? _target.Text
             : Directory.Exists(defaultBase) ? defaultBase : "";
-        using var form = new Mp4PlaceForm(baseDirectory) { Icon = Icon };
+        using var form = create(baseDirectory);
+        form.Icon = Icon;
         form.ShowDialog(this);
         if (form.Changed) ClearPlan();
     }
@@ -224,7 +227,7 @@ internal sealed class MainForm : Form
 
     private void SetBusy(bool busy)
     {
-        foreach (Control c in new Control[] { _preview, _undo, _placeMp4, _source, _target, _subfolders, _copy, _lookup, _discardMov })
+        foreach (Control c in new Control[] { _preview, _undo, _placeMp4, _estimateMp4, _source, _target, _subfolders, _copy, _lookup, _discardMov })
             c.Enabled = !busy;
         _run.Enabled = !busy && _plan.Count > 0;
         _cancel.Enabled = busy;

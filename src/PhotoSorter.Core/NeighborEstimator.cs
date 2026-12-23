@@ -16,15 +16,14 @@ public sealed partial class NeighborEstimator
     private readonly ILookup<int, Neighbor> _byNumber;
     private readonly int _range;
 
-    /// <param name="roots">연\월\일_지역 폴더가 바로 아래에 있는 루트들</param>
+    /// <param name="root">연\월\일_지역 폴더가 바로 아래에 있는 참조 폴더</param>
     /// <param name="range">앞뒤로 찾아볼 번호 범위</param>
-    public NeighborEstimator(IEnumerable<string> roots, int range)
+    public NeighborEstimator(string root, int range)
     {
         _range = range;
-        _byNumber = roots.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(Directory.Exists)
-            .SelectMany(Read)
-            .ToLookup(n => n.Number);
+        _byNumber = Read(Path.GetFullPath(root)).ToLookup(n => n.Number);
+        if (_byNumber.Count == 0)
+            throw new IOException("참조 폴더에서 연\\월\\일_지역 폴더에 든 IMG_번호 사진을 찾지 못했습니다.\n연도 폴더(2026 등)가 바로 아래에 있는 폴더를 선택하세요.");
     }
 
     /// <returns>Folder: 루트 기준 상대 폴더. 추정할 수 없으면 null. Detail: 근거 또는 추정할 수 없는 이유.</returns>
