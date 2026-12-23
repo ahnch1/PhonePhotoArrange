@@ -20,7 +20,7 @@ public sealed class SortPlanner(IGeocoder? geocoder)
             Path.Combine(target, options.OtherFolderName) + Path.DirectorySeparatorChar,
         ];
 
-        var walk = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+        var walk = new EnumerationOptions { RecurseSubdirectories = options.IncludeSubdirectories, IgnoreInaccessible = true };
         var files = Directory.EnumerateFiles(source, "*", walk)
             .Where(MetadataReader.IsSupported)
             .Where(f => !skip.Any(s => f.StartsWith(s, StringComparison.OrdinalIgnoreCase)))
@@ -35,7 +35,7 @@ public sealed class SortPlanner(IGeocoder? geocoder)
             progress?.Report((media.Count, files.Count));
         }
 
-        PairLivePhotos(media);
+        var stillOf = PairLivePhotos(media);
 
         var plan = new List<PlanItem>(media.Count);
         foreach (var m in media)
@@ -43,6 +43,7 @@ public sealed class SortPlanner(IGeocoder? geocoder)
             ct.ThrowIfCancellationRequested();
             var year = m.TakenAt.ToString("yyyy", CultureInfo.InvariantCulture);
             var month = m.TakenAt.ToString("MM", CultureInfo.InvariantCulture);
+            var day = m.TakenAt.ToString("dd", CultureInfo.InvariantCulture);
             string? region = null;
             string directory;
             if (m.Category == MediaCategory.Camera)
@@ -50,20 +51,22 @@ public sealed class SortPlanner(IGeocoder? geocoder)
                 region = m.Location is null ? NoLocation
                     : geocoder is null ? Coordinates(m.Location)
                     : await geocoder.GetRegionAsync(m.Location, ct) ?? LookupFailed;
-                directory = Path.Combine(target, options.CameraFolderName, year, month, region);
+                directory = Path.Combine(target, options.CameraFolderName, year, month, $"{day}_{region}");
             }
             else
             {
-                directory = Path.Combine(target, options.OtherFolderName, year, month);
+                directory = Path.Combine(target, options.OtherFolderName, year, month, day);
             }
-            plan.Add(new PlanItem(m, region, directory));
+            plan.Add(new PlanItem(m, region, directory,
+                options.DiscardLivePhotoMov ? stillOf.GetValueOrDefault(m.Path) : null));
             progress?.Report((plan.Count, media.Count));
         }
         return plan;
     }
 
     /// <summary>라이브 포토(같은 폴더의 같은 이름 HEIC + MOV)는 HEIC 기준으로 함께 이동</summary>
-    private static void PairLivePhotos(List<MediaInfo> media)
+    /// <returns>MOV 경로 → 짝이 되는 HEIC 경로</returns>
+    private static Dictionary<string, string> PairLivePhotos(List<MediaInfo> media)
     {
         static string Key(MediaInfo m) =>
             Path.Combine(Path.GetDirectoryName(m.Path)!, Path.GetFileNameWithoutExtension(m.Path));
@@ -74,6 +77,7 @@ public sealed class SortPlanner(IGeocoder? geocoder)
             .GroupBy(Key, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
+        var stillOf = new Dictionary<string, string>();
         for (int i = 0; i < media.Count; i++)
         {
             var m = media[i];
@@ -83,6 +87,7 @@ public sealed class SortPlanner(IGeocoder? geocoder)
             // 이름만 같은 다른 영상(카메라 번호 재사용)은 묶지 않는다
             if ((m.TakenAt - still.TakenAt).Duration() > TimeSpan.FromDays(1)) continue;
 
+            stillOf[m.Path] = still.Path;
             media[i] = m with
             {
                 Category = MediaCategory.Camera,
@@ -91,6 +96,7 @@ public sealed class SortPlanner(IGeocoder? geocoder)
                 Location = still.Location ?? m.Location,
             };
         }
+        return stillOf;
     }
 
     private static string Coordinates(GeoPoint p) =>

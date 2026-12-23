@@ -6,8 +6,10 @@ internal sealed class MainForm : Form
 {
     private readonly TextBox _source = new() { Dock = DockStyle.Fill };
     private readonly TextBox _target = new() { Dock = DockStyle.Fill };
+    private readonly CheckBox _subfolders = new() { Text = "하위 폴더도 검색", AutoSize = true, Checked = true };
     private readonly CheckBox _copy = new() { Text = "복사 (원본 유지)", AutoSize = true };
     private readonly CheckBox _lookup = new() { Text = "지역 이름 조회 (GPS 좌표를 OpenStreetMap에 전송)", AutoSize = true, Checked = true };
+    private readonly CheckBox _discardMov = new() { Text = "HEIC와 이름이 같은 MOV는 휴지통으로 삭제 (라이브 포토 영상)", AutoSize = true };
     private readonly Button _preview = new() { Text = "1. 미리보기", AutoSize = true };
     private readonly Button _run = new() { Text = "2. 정리 실행", AutoSize = true, Enabled = false };
     private readonly Button _undo = new() { Text = "마지막 이동 되돌리기", AutoSize = true };
@@ -37,7 +39,7 @@ internal sealed class MainForm : Form
         AddFolderRow(top, 1, "저장 폴더", _target);
 
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        buttons.Controls.AddRange([_preview, _run, _cancel, _undo, _copy, _lookup]);
+        buttons.Controls.AddRange([_preview, _run, _cancel, _undo, _subfolders, _copy, _lookup, _discardMov]);
         top.Controls.Add(buttons, 0, 2);
         top.SetColumnSpan(buttons, 3);
 
@@ -62,8 +64,10 @@ internal sealed class MainForm : Form
         // 설정이 바뀌면 미리보기를 다시 해야 한다
         _source.TextChanged += (_, _) => ClearPlan();
         _target.TextChanged += (_, _) => ClearPlan();
+        _subfolders.CheckedChanged += (_, _) => ClearPlan();
         _copy.CheckedChanged += (_, _) => ClearPlan();
         _lookup.CheckedChanged += (_, _) => ClearPlan();
+        _discardMov.CheckedChanged += (_, _) => ClearPlan();
 
         FormClosing += (_, e) =>
         {
@@ -86,14 +90,15 @@ internal sealed class MainForm : Form
         panel.Controls.Add(browse, 2, row);
     }
 
-    private static ListViewItem ToRow(PlanItem p) => new(new string[]
+    private ListViewItem ToRow(PlanItem p) => new(new string[]
     {
         Path.GetFileName(p.Media.Path),
         p.Media.Category == MediaCategory.Camera ? "카메라" : "기타",
         p.Media.TakenAt.ToString("yyyy-MM-dd HH:mm"),
         p.Media.DateSource,
         p.Region ?? "",
-        p.TargetDirectory,
+        p.DiscardWithStill is null ? p.TargetDirectory
+            : _planOptions is { Copy: true } ? "(복사하지 않음)" : "(휴지통으로 삭제)",
     });
 
     private void ClearPlan()
@@ -112,15 +117,22 @@ internal sealed class MainForm : Form
             return;
         }
         ClearPlan();
-        var options = new SortOptions { SourceDirectory = _source.Text, TargetDirectory = _target.Text, Copy = _copy.Checked };
+        var options = new SortOptions
+        {
+            SourceDirectory = _source.Text,
+            TargetDirectory = _target.Text,
+            IncludeSubdirectories = _subfolders.Checked,
+            Copy = _copy.Checked,
+            DiscardLivePhotoMov = _discardMov.Checked,
+        };
         bool lookup = _lookup.Checked;
 
         await BusyAsync(async (progress, ct) =>
         {
             using var geocoder = lookup ? new NominatimGeocoder() : null;
             var plan = await Task.Run(() => new SortPlanner(geocoder).BuildAsync(options, progress, ct), ct);
-            _plan = plan;
             _planOptions = options;
+            _plan = plan;
             _list.VirtualListSize = plan.Count;
             _status.Text = $"총 {plan.Count}개 (카메라 {plan.Count(p => p.Media.Category == MediaCategory.Camera)}개, "
                          + $"위치확인실패 {plan.Count(p => p.Region == SortPlanner.LookupFailed)}개). 확인 후 '정리 실행'을 누르세요.";
@@ -131,7 +143,14 @@ internal sealed class MainForm : Form
     {
         if (_planOptions is not { } options) return;
         var verb = options.Copy ? "복사" : "이동";
-        if (MessageBox.Show(this, $"{_plan.Count}개 파일을 {verb}할까요?", Text,
+        int discard = _plan.Count(p => p.DiscardWithStill is not null);
+        var discardLabel = options.Copy ? "복사하지 않은 MOV" : "휴지통으로 보낸 MOV";
+        var question = $"{_plan.Count - discard}개 파일을 {verb}할까요?";
+        if (discard > 0)
+            question += options.Copy
+                ? $"\n\n라이브 포토 MOV {discard}개는 복사하지 않습니다. (원본 유지)"
+                : $"\n\n라이브 포토 MOV {discard}개는 휴지통으로 보냅니다.\n이 파일은 '마지막 이동 되돌리기'로 복원되지 않습니다.";
+        if (MessageBox.Show(this, question, Text,
                 MessageBoxButtons.OKCancel) != DialogResult.OK) return;
 
         await BusyAsync(async (progress, ct) =>
@@ -139,7 +158,8 @@ internal sealed class MainForm : Form
             var plan = _plan;
             var result = await Task.Run(() => SortExecutor.Execute(plan, options, progress, ct));
             ClearPlan();
-            Report($"{verb} {result.Done}개, 중복으로 건너뜀 {result.Duplicates}개", result);
+            Report($"{verb} {result.Done}개, 중복으로 건너뜀 {result.Duplicates}개"
+                 + (discard > 0 ? $", {discardLabel} {result.Discarded}개" : ""), result);
         });
     }
 
@@ -191,7 +211,7 @@ internal sealed class MainForm : Form
 
     private void SetBusy(bool busy)
     {
-        foreach (Control c in new Control[] { _preview, _undo, _source, _target, _copy, _lookup })
+        foreach (Control c in new Control[] { _preview, _undo, _source, _target, _subfolders, _copy, _lookup, _discardMov })
             c.Enabled = !busy;
         _run.Enabled = !busy && _plan.Count > 0;
         _cancel.Enabled = busy;

@@ -3,7 +3,7 @@ using System.Text;
 
 namespace PhotoSorter.Core;
 
-public sealed record SortResult(int Done, int Duplicates, IReadOnlyList<string> Errors, string? LogPath);
+public sealed record SortResult(int Done, int Duplicates, IReadOnlyList<string> Errors, string? LogPath, int Discarded = 0);
 
 public static class SortExecutor
 {
@@ -18,16 +18,31 @@ public static class SortExecutor
         var logPath = Path.Combine(logDir,
             $"{DateTime.Now:yyyyMMdd_HHmmss_fff}_{(options.Copy ? "copy" : "move")}.tsv");
 
-        int done = 0, duplicates = 0, processed = 0;
+        int done = 0, duplicates = 0, discarded = 0, processed = 0;
+        var stored = new HashSet<string>(); // 저장 폴더에 있는 것이 확인된 원본
         var errors = new List<string>();
         using var log = new StreamWriter(logPath, false, new UTF8Encoding(true)) { AutoFlush = true };
 
-        foreach (var item in plan)
+        // MOV 를 버리는 항목은 짝이 되는 HEIC 를 저장한 뒤에 처리한다
+        foreach (var item in plan.OrderBy(p => p.DiscardWithStill is not null))
         {
             if (ct.IsCancellationRequested) break; // 여기까지의 기록으로 되돌릴 수 있음
             var source = item.Media.Path;
             try
             {
+                if (item.DiscardWithStill is { } still)
+                {
+                    if (!stored.Contains(still))
+                        throw new IOException("짝이 되는 HEIC 를 정리하지 못해 MOV 를 그대로 두었습니다.");
+                    if (!options.Copy)
+                    {
+                        RecycleBin.Send(source);
+                        log.WriteLine($"{source}\t\t휴지통"); // 3칸 → 되돌리기 대상 아님
+                    }
+                    discarded++;
+                    progress?.Report((++processed, plan.Count));
+                    continue;
+                }
                 Directory.CreateDirectory(item.TargetDirectory);
                 var destination = ResolveDestination(source, item.TargetDirectory);
                 if (destination is null)
@@ -41,6 +56,7 @@ public static class SortExecutor
                     log.WriteLine($"{source}\t{destination}");
                     done++;
                 }
+                stored.Add(source);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -48,7 +64,7 @@ public static class SortExecutor
             }
             progress?.Report((++processed, plan.Count));
         }
-        return new SortResult(done, duplicates, errors, logPath);
+        return new SortResult(done, duplicates, errors, logPath, discarded);
     }
 
     /// <summary>가장 최근의 "이동" 작업 기록. 복사 작업은 원본이 남아 있으므로 대상이 아니다.</summary>
