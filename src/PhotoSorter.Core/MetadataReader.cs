@@ -12,6 +12,9 @@ public static partial class MetadataReader
     private static readonly HashSet<string> Extensions =
         new(StringComparer.OrdinalIgnoreCase) { ".heic", ".heif", ".mov", ".mp4", ".jpg", ".jpeg", ".png" };
 
+    /// <summary>촬영 정보가 없어 파일 수정일을 쓴 경우의 날짜 근거</summary>
+    public const string FileTimeSource = "파일 수정일";
+
     public static bool IsVideo(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".mov" or ".mp4";
 
@@ -79,7 +82,7 @@ public static partial class MetadataReader
             return (DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime(), "동영상 헤더");
 
         // 캡쳐/받은 파일처럼 촬영 정보가 없으면 파일 수정일
-        return (File.GetLastWriteTime(path), "파일 수정일");
+        return (File.GetLastWriteTime(path), FileTimeSource);
     }
 
     private static GeoPoint? ReadLocation(IReadOnlyList<Directory> dirs, QuickTimeMetadataHeaderDirectory? qt)

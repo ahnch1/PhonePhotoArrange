@@ -101,6 +101,6 @@ public sealed class SortPlanner(IGeocoder? geocoder)
         return stillOf;
     }
 
-    private static string Coordinates(GeoPoint p) =>
+    internal static string Coordinates(GeoPoint p) =>
         string.Create(CultureInfo.InvariantCulture, $"좌표_{p.Latitude:F2}_{p.Longitude:F2}");
 }

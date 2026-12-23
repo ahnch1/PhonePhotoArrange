@@ -2,7 +2,7 @@ namespace PhotoSorter.Core;
 
 public sealed record Mp4EstimateOptions
 {
-    /// <summary>파일명을 참조할 사진·동영상이 연\월\일_지역 폴더로 정리된 루트. 읽기만 한다.</summary>
+    /// <summary>파일명을 참조할 사진·동영상이 있는 폴더. 하위 폴더 구성은 상관없다. 읽기만 한다.</summary>
     public required string ReferenceRoot { get; init; }
     public required string Mp4Directory { get; init; }
     public required string OutputRoot { get; init; }
@@ -17,15 +17,15 @@ public static class Mp4Estimator
     public const string LogSuffix = "_mp4_estimate_move.tsv";
 
     /// <summary>계획만 세운다. 파일, 폴더, 로그를 바꾸지 않는다.</summary>
-    public static List<Mp4Item> BuildPlan(
-        Mp4EstimateOptions options, IProgress<(int Done, int Total)>? progress, CancellationToken ct)
+    public static async Task<List<Mp4Item>> BuildPlanAsync(
+        Mp4EstimateOptions options, IGeocoder? geocoder, IProgress<(int Done, int Total)>? progress, CancellationToken ct)
     {
         var reference = Path.GetFullPath(options.ReferenceRoot);
         var directory = Path.GetFullPath(options.Mp4Directory);
         var output = Path.GetFullPath(options.OutputRoot);
         Mp4Placer.RequireSeparate(directory, output);
 
-        var estimator = new NeighborEstimator(reference, options.NeighborRange);
+        var estimator = new NeighborEstimator(reference, options.NeighborRange, geocoder);
         var movs = Mp4Placer.Find(reference, "*.mov")
             .ToLookup(m => Path.GetFileNameWithoutExtension(m), StringComparer.OrdinalIgnoreCase);
 
@@ -34,13 +34,13 @@ public static class Mp4Estimator
         foreach (var mp4 in mp4s)
         {
             ct.ThrowIfCancellationRequested();
-            items.Add(Estimate(mp4));
+            items.Add(await EstimateAsync(mp4));
             progress?.Report((items.Count, mp4s.Count));
         }
         Mp4Placer.MarkConflicts(items);
         return items;
 
-        Mp4Item Estimate(string mp4)
+        async Task<Mp4Item> EstimateAsync(string mp4)
         {
             if (VideoDuration.ReadSeconds(mp4) is not { } seconds)
                 return new Mp4Item(mp4, Mp4Status.ReadError, Detail: "MP4 재생 길이를 읽지 못함");
@@ -52,7 +52,7 @@ public static class Mp4Estimator
                 return new Mp4Item(mp4, Mp4Status.DurationMismatch, seconds,
                     Detail: "이름은 같지만 길이가 다른 MOV 가 있음: " + Path.GetRelativePath(reference, named[0]));
 
-            var (folder, detail) = estimator.Estimate(mp4);
+            var (folder, detail) = await estimator.EstimateAsync(mp4, ct);
             return folder is null
                 ? new Mp4Item(mp4, Mp4Status.EstimateUnclear, seconds, Detail: detail)
                 : new Mp4Item(mp4, Mp4Status.Estimated, seconds, Detail: detail,

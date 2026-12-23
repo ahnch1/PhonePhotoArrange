@@ -8,6 +8,7 @@ internal sealed class Mp4EstimateForm : Mp4FormBase
     private readonly string _baseDirectory;
     private readonly TextBox _reference, _mp4, _output;
     private readonly NumericUpDown _range;
+    private readonly CheckBox _lookup;
 
     private List<Mp4Item>? _plan;
     private Mp4EstimateOptions? _planOptions;
@@ -15,19 +16,21 @@ internal sealed class Mp4EstimateForm : Mp4FormBase
     public Mp4EstimateForm(string baseDirectory) : this(
         baseDirectory,
         new TextBox { Dock = DockStyle.Fill }, new TextBox { Dock = DockStyle.Fill }, new TextBox { Dock = DockStyle.Fill },
-        new NumericUpDown { Minimum = 1, Maximum = 100, Value = 10, Width = 60 })
+        new NumericUpDown { Minimum = 1, Maximum = 100, Value = 10, Width = 60 },
+        new CheckBox { Text = "지역 이름 조회 (GPS 좌표를 OpenStreetMap에 전송)", AutoSize = true, Checked = true })
     { }
 
-    private Mp4EstimateForm(string baseDirectory, TextBox reference, TextBox mp4, TextBox output, NumericUpDown range)
+    private Mp4EstimateForm(
+        string baseDirectory, TextBox reference, TextBox mp4, TextBox output, NumericUpDown range, CheckBox lookup)
         : base("영상 위치 추정",
             "MP4와 번호가 가까운 사진을 참조 폴더에서 찾아 같은 날짜·지역 폴더로 옮깁니다. 폴더를 확인하고 미리보기를 누르세요.",
             "마지막 추정 이동 되돌리기",
             [("파일명 원본 참조 폴더", reference), ("MP4 폴더", mp4), ("이동 후 폴더", output)],
-            [OptionLabel("찾을 번호 범위(±)"), range],
+            [OptionLabel("찾을 번호 범위(±)"), range, lookup],
             [("파일", 180), ("판정", 130), ("길이", 80), ("이동할 위치 / 사유", 690)])
     {
         _baseDirectory = baseDirectory;
-        (_reference, _mp4, _output, _range) = (reference, mp4, output, range);
+        (_reference, _mp4, _output, _range, _lookup) = (reference, mp4, output, range, lookup);
 
         if (string.IsNullOrWhiteSpace(baseDirectory)) return;
         _reference.Text = Path.Combine(baseDirectory, "카메라HEIC");
@@ -73,9 +76,11 @@ internal sealed class Mp4EstimateForm : Mp4FormBase
             LogDirectory = logs,
             NeighborRange = (int)_range.Value,
         };
+        bool lookup = _lookup.Checked;
         await BusyAsync(async (progress, ct) =>
         {
-            var plan = await Task.Run(() => Mp4Estimator.BuildPlan(options, progress, ct), ct);
+            using var geocoder = lookup ? new NominatimGeocoder() : null;
+            var plan = await Task.Run(() => Mp4Estimator.BuildPlanAsync(options, geocoder, progress, ct), ct);
             (_plan, _planOptions) = (plan, options);
             ShowPlan(plan);
             _status.Text = "[미리보기] " + Summary(plan, Mp4Status.Estimated, "추정");
