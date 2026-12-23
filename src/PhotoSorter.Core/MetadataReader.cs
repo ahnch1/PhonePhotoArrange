@@ -30,8 +30,8 @@ public static partial class MetadataReader
                    ?? qt?.GetString(QuickTimeMetadataHeaderDirectory.TagMake);
         bool fromIPhone = string.Equals(make?.Trim(), "Apple", StringComparison.OrdinalIgnoreCase);
 
-        // 규칙: 카메라 폴더는 "아이폰 촬영 HEIC/MOV"만. JPG/PNG 는 촬영 기기와 무관하게 기타.
-        bool cameraFormat = ext is ".heic" or ".heif" or ".mov";
+        // 규칙: 카메라 폴더는 아이폰 촬영 정보가 있는 HEIC/JPG/MOV (HEIC 를 변환한 JPG 포함). PNG 는 항상 기타.
+        bool cameraFormat = ext is ".heic" or ".heif" or ".jpg" or ".jpeg" or ".mov";
         var category = cameraFormat && fromIPhone ? MediaCategory.Camera : MediaCategory.Other;
 
         var (takenAt, source) = ReadDate(path, subIfd, qt, movie);

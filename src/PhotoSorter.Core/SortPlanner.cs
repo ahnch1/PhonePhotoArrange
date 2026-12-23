@@ -64,8 +64,8 @@ public sealed class SortPlanner(IGeocoder? geocoder)
         return plan;
     }
 
-    /// <summary>라이브 포토(같은 폴더의 같은 이름 HEIC + MOV)는 HEIC 기준으로 함께 이동</summary>
-    /// <returns>MOV 경로 → 짝이 되는 HEIC 경로</returns>
+    /// <summary>라이브 포토(같은 폴더의 같은 이름 HEIC/JPG + MOV)는 사진 기준으로 함께 이동</summary>
+    /// <returns>MOV 경로 → 짝이 되는 HEIC 경로 (JPG 만 있는 MOV 는 삭제 대상이 아니므로 제외)</returns>
     private static Dictionary<string, string> PairLivePhotos(List<MediaInfo> media)
     {
         static string Key(MediaInfo m) =>
@@ -87,7 +87,8 @@ public sealed class SortPlanner(IGeocoder? geocoder)
             // 이름만 같은 다른 영상(카메라 번호 재사용)은 묶지 않는다
             if ((m.TakenAt - still.TakenAt).Duration() > TimeSpan.FromDays(1)) continue;
 
-            stillOf[m.Path] = still.Path;
+            if (Path.GetExtension(still.Path).StartsWith(".hei", StringComparison.OrdinalIgnoreCase))
+                stillOf[m.Path] = still.Path;
             media[i] = m with
             {
                 Category = MediaCategory.Camera,
