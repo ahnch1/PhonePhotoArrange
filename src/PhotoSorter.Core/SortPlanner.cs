@@ -1,0 +1,97 @@
+using System.Globalization;
+
+namespace PhotoSorter.Core;
+
+public sealed class SortPlanner(IGeocoder? geocoder)
+{
+    public const string NoLocation = "위치없음";
+    public const string LookupFailed = "위치확인실패";
+
+    public async Task<List<PlanItem>> BuildAsync(
+        SortOptions options, IProgress<(int Done, int Total)>? progress, CancellationToken ct)
+    {
+        var source = Path.GetFullPath(options.SourceDirectory);
+        var target = Path.GetFullPath(options.TargetDirectory);
+
+        // 이미 정리된 폴더는 다시 읽지 않는다
+        string[] skip =
+        [
+            Path.Combine(target, options.CameraFolderName) + Path.DirectorySeparatorChar,
+            Path.Combine(target, options.OtherFolderName) + Path.DirectorySeparatorChar,
+        ];
+
+        var walk = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+        var files = Directory.EnumerateFiles(source, "*", walk)
+            .Where(MetadataReader.IsSupported)
+            .Where(f => !skip.Any(s => f.StartsWith(s, StringComparison.OrdinalIgnoreCase)))
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var media = new List<MediaInfo>(files.Count);
+        foreach (var file in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            media.Add(MetadataReader.Read(file));
+            progress?.Report((media.Count, files.Count));
+        }
+
+        PairLivePhotos(media);
+
+        var plan = new List<PlanItem>(media.Count);
+        foreach (var m in media)
+        {
+            ct.ThrowIfCancellationRequested();
+            var date = m.TakenAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string? region = null;
+            string directory;
+            if (m.Category == MediaCategory.Camera)
+            {
+                region = m.Location is null ? NoLocation
+                    : geocoder is null ? Coordinates(m.Location)
+                    : await geocoder.GetRegionAsync(m.Location, ct) ?? LookupFailed;
+                directory = Path.Combine(target, options.CameraFolderName, date, region);
+            }
+            else
+            {
+                directory = Path.Combine(target, options.OtherFolderName, date);
+            }
+            plan.Add(new PlanItem(m, region, directory));
+            progress?.Report((plan.Count, media.Count));
+        }
+        return plan;
+    }
+
+    /// <summary>라이브 포토(같은 폴더의 같은 이름 HEIC + MOV)는 HEIC 기준으로 함께 이동</summary>
+    private static void PairLivePhotos(List<MediaInfo> media)
+    {
+        static string Key(MediaInfo m) =>
+            Path.Combine(Path.GetDirectoryName(m.Path)!, Path.GetFileNameWithoutExtension(m.Path));
+
+        var stills = media
+            .Where(m => m.Category == MediaCategory.Camera
+                        && !Path.GetExtension(m.Path).Equals(".mov", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(Key, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        for (int i = 0; i < media.Count; i++)
+        {
+            var m = media[i];
+            if (!Path.GetExtension(m.Path).Equals(".mov", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!stills.TryGetValue(Key(m), out var still)) continue;
+
+            // 이름만 같은 다른 영상(카메라 번호 재사용)은 묶지 않는다
+            if ((m.TakenAt - still.TakenAt).Duration() > TimeSpan.FromDays(1)) continue;
+
+            media[i] = m with
+            {
+                Category = MediaCategory.Camera,
+                TakenAt = still.TakenAt,
+                DateSource = "라이브 포토",
+                Location = still.Location ?? m.Location,
+            };
+        }
+    }
+
+    private static string Coordinates(GeoPoint p) =>
+        string.Create(CultureInfo.InvariantCulture, $"좌표_{p.Latitude:F2}_{p.Longitude:F2}");
+}
